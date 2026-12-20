@@ -1,0 +1,64 @@
+# GitHub Actions form. A Bitbucket form is next to it. Copy this file to .github/workflows/iam-guardrails.yml.
+# Organization values come from repository variables and secrets, never from tracked files:
+#   vars.IAM_GUARDRAILS_ENV_JSON  the content of config/environment.json (see config/environment.example.json)
+#   vars.AWS_REGION, vars.DRIFT_READ_ROLE_ARN, vars.JIRA_BASE_URL, vars.JIRA_PROJECT
+#   secrets.JIRA_EMAIL, secrets.JIRA_API_TOKEN
+name: iam-guardrails
+on:
+  pull_request:
+    paths: ["config/**", "tools/**", "tests/**", "lambda/**", "infra/**", "ci/**", "fixtures/**"]
+  schedule:
+    - cron: "0 6 * * *"        # nightly drift check, 06:00 UTC
+  workflow_dispatch: {}
+
+permissions:
+  id-token: write              # lets the job request a short-lived cloud credential through federation
+  contents: read
+
+jobs:
+  policy-check:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Unit tests
+        run: python -m unittest discover -s tests
+      - name: Fail the build on over-permissive permission sets
+        run: python tools/policy_check.py config/desired_state.json
+      # Optional second opinion from AWS. Needs a read-only role that may call access-analyzer:ValidatePolicy.
+      # - name: Validate each inline policy with IAM Access Analyzer
+      #   run: |
+      #     python - <<'PY'
+      #     import json,subprocess
+      #     s=json.load(open("config/desired_state.json"))
+      #     for ps in s["permission_sets"]:
+      #       if ps.get("inline_policy"):
+      #         json.dump(ps["inline_policy"],open("/tmp/p.json","w"))
+      #         subprocess.check_call(["aws","accessanalyzer","validate-policy","--policy-type","IDENTITY_POLICY","--policy-document","file:///tmp/p.json"])
+      #     PY
+
+  drift-check:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install boto3
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.DRIFT_READ_ROLE_ARN }}   # a read-only role, trusted for this repository only
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Write the organization environment file (not committed)
+        env:
+          ENV_JSON: ${{ vars.IAM_GUARDRAILS_ENV_JSON }}
+        run: printf '%s' "$ENV_JSON" > config/environment.json
+      - name: Compare the live permission sets and protected groups with the code
+        env:
+          JIRA_BASE_URL: ${{ vars.JIRA_BASE_URL }}
+          JIRA_PROJECT: ${{ vars.JIRA_PROJECT }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: python tools/drift_check.py --desired config/desired_state.json --env config/environment.json --aws --jira

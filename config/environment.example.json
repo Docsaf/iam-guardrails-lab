@@ -1,0 +1,15 @@
+{
+  "_comment": "Copy to config/environment.json (git-ignored) and fill in your own values. Nothing organization-specific belongs in the tracked files.",
+  "region": "us-east-1",
+  "instance_arn": "arn:aws:sso:::instance/ssoins-EXAMPLE",
+  "identity_store_id": "d-EXAMPLE",
+  "accounts": {
+    "lab": "111111111111"
+  },
+  "pipeline_role_arns": [
+    "arn:aws:iam::111111111111:role/iam-guardrails-apply"
+  ],
+  "protected_groups": {
+    "cyber-breakglass": {"expected_members": []}
+  }
+}

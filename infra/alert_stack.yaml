@@ -1,0 +1,244 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Alert on IAM Identity Center changes that did not come from the pipeline role (Jira, through a Lambda), and on
+  tampering with the alert path itself (SNS email, with no Lambda in between). Deploy in the Identity Center home Region.
+  Organization-neutral: every name and ID comes from the parameters.
+
+Parameters:
+  PipelineRoleArns:
+    Type: String
+    Description: Comma-separated IAM role ARNs of the pipeline apply role. Exact match on account and role name.
+    AllowedPattern: "^(arn:aws[a-z-]*:iam::\\d{12}:role/[\\w+=,.@/-]+)(,arn:aws[a-z-]*:iam::\\d{12}:role/[\\w+=,.@/-]+)*$"
+  PipelineRoleName:
+    Type: String
+    Default: iam-guardrails-apply
+    Description: Name of the pipeline apply role. Changes to its trust or policies, and any new role whose name starts with it, notify by SNS.
+  ProtectedGroupIds:
+    Type: String
+    Default: ""
+    Description: Comma-separated Identity Center group IDs whose membership changes are marked HIGH (for example the break-glass group).
+  AlertEmail:
+    Type: String
+    Description: Email address subscribed to the tamper and failure topic. Confirm the subscription email after deploying.
+  JiraBaseUrl:
+    Type: String
+    Description: Base URL of the Jira Cloud site, for example https://example.atlassian.net
+  JiraProject:
+    Type: String
+    Description: Jira project key that receives the issues
+  JiraSecretArn:
+    Type: String
+    Description: Secrets Manager secret holding the JSON {"email":"...","token":"..."} for a Jira service account
+  JiraSecretName:
+    Type: String
+    Description: Friendly name of the same secret, used to notice changes to it
+  CodeBucket:
+    Type: String
+    Description: S3 bucket holding the Lambda package
+  CodeKey:
+    Type: String
+    Description: S3 key of the Lambda package, a zip with handler.py and jira_client.py at the top level
+
+Resources:
+  # ---------- Tamper and failure route: SNS, independent of the Lambda ----------
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "${AWS::StackName}-tamper"
+      KmsMasterKeyId: alias/aws/sns
+
+  AlertTopicSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  AlertTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AlertTopic]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowEventBridgeFromThisAccount
+            Effect: Allow
+            Principal: { Service: events.amazonaws.com }
+            Action: sns:Publish
+            Resource: !Ref AlertTopic
+            Condition:
+              StringEquals: { "aws:SourceAccount": !Ref "AWS::AccountId" }
+
+  TrailTamperRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${AWS::StackName}-trail-tamper"
+      Description: CloudTrail stopped, deleted or narrowed
+      State: ENABLED
+      EventPattern:
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventSource: [cloudtrail.amazonaws.com]
+          eventName: [StopLogging, DeleteTrail, UpdateTrail, PutEventSelectors]
+      Targets:
+        - Id: Topic
+          Arn: !Ref AlertTopic
+
+  RuleTamperRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${AWS::StackName}-rule-tamper"
+      Description: A rule of this stack disabled, deleted or retargeted
+      State: ENABLED
+      EventPattern:
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventSource: [events.amazonaws.com]
+          eventName: [DisableRule, DeleteRule, PutRule, RemoveTargets, PutTargets]
+          $or:
+            - requestParameters:
+                name: [{ prefix: !Sub "${AWS::StackName}-" }]
+            - requestParameters:
+                rule: [{ prefix: !Sub "${AWS::StackName}-" }]
+      Targets:
+        - Id: Topic
+          Arn: !Ref AlertTopic
+
+  FunctionTamperRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${AWS::StackName}-function-tamper"
+      Description: The alert function's code, configuration or invoke permission changed, or the function was deleted
+      State: ENABLED
+      EventPattern:
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventSource: [lambda.amazonaws.com]
+          eventName:
+            - { prefix: UpdateFunctionCode }
+            - { prefix: UpdateFunctionConfiguration }
+            - { prefix: DeleteFunction }
+            - { prefix: RemovePermission }
+            - { prefix: PutFunctionConcurrency }
+          requestParameters:
+            functionName: [{ wildcard: !Sub "*${AWS::StackName}-alert*" }]
+      Targets:
+        - Id: Topic
+          Arn: !Ref AlertTopic
+
+  SecretTamperRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${AWS::StackName}-secret-tamper"
+      Description: The Jira secret was changed, deleted or had its policy changed
+      State: ENABLED
+      EventPattern:
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventSource: [secretsmanager.amazonaws.com]
+          eventName: [DeleteSecret, PutSecretValue, UpdateSecret, PutResourcePolicy, DeleteResourcePolicy, RotateSecret]
+          requestParameters:
+            secretId: [{ wildcard: !Sub "*${JiraSecretName}*" }]
+      Targets:
+        - Id: Topic
+          Arn: !Ref AlertTopic
+
+  PipelineRoleTamperRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${AWS::StackName}-pipeline-role-tamper"
+      Description: The pipeline role's trust or permissions changed, or a role was created with a look-alike name
+      State: ENABLED
+      EventPattern:
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventSource: [iam.amazonaws.com]
+          eventName: [CreateRole, UpdateAssumeRolePolicy, PutRolePolicy, DeleteRolePolicy, AttachRolePolicy, DetachRolePolicy, DeleteRole]
+          requestParameters:
+            roleName: [{ prefix: !Ref PipelineRoleName }]
+      Targets:
+        - Id: Topic
+          Arn: !Ref AlertTopic
+
+  # ---------- Identity Center change route: Lambda to Jira ----------
+  AlertFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: ReadJiraSecretAndReportFailures
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref JiraSecretArn
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref AlertTopic
+
+  AlertFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-alert"
+      Runtime: python3.12
+      Handler: handler.lambda_handler
+      Role: !GetAtt AlertFunctionRole.Arn
+      Timeout: 30
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref CodeKey
+      Environment:
+        Variables:
+          ALLOWED_ROLE_ARNS: !Ref PipelineRoleArns
+          PROTECTED_GROUP_IDS: !Ref ProtectedGroupIds
+          JIRA_BASE_URL: !Ref JiraBaseUrl
+          JIRA_PROJECT: !Ref JiraProject
+          JIRA_SECRET_ARN: !Ref JiraSecretArn
+
+  AlertFunctionFailures:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref AlertFunction
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 2
+      DestinationConfig:
+        OnFailure:
+          Destination: !Ref AlertTopic
+
+  IdentityCenterChangeRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${AWS::StackName}-identity-center-change"
+      Description: >-
+        Every Identity Center and directory API call recorded by CloudTrail. The function drops reads, so the rule
+        does not depend on a fixed list of event names. Reads cost one short invocation each.
+      State: ENABLED
+      EventPattern:
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventSource: [sso.amazonaws.com, identitystore.amazonaws.com, sso-directory.amazonaws.com]
+      Targets:
+        - Id: AlertFunction
+          Arn: !GetAtt AlertFunction.Arn
+
+  AllowEventBridgeToInvoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AlertFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt IdentityCenterChangeRule.Arn
+
+Outputs:
+  AlertTopicArn:
+    Value: !Ref AlertTopic
+  AlertFunctionName:
+    Value: !Ref AlertFunction

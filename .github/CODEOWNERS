@@ -1,0 +1,10 @@
+# Replace @Docsaf with the team that must approve changes to the guardrails.
+# Make "Require review from Code Owners" part of branch protection, with the policy-check job as a required check.
+# Rule changes and code changes are owned by security, so a pull request cannot loosen a rule and a permission set unseen.
+*                         @Docsaf
+/config/policy_rules.json @Docsaf
+/tools/                   @Docsaf
+/lambda/                  @Docsaf
+/infra/                   @Docsaf
+/ci/                      @Docsaf
+/.github/                 @Docsaf

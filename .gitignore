@@ -1,0 +1,8 @@
+# Organization-specific values and run records stay out of the repository
+config/environment.json
+local/
+# Local clutter
+.DS_Store
+__pycache__/
+*.pyc
+web-identity-token

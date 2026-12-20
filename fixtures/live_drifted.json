@@ -1,0 +1,168 @@
+{
+  "permission_sets": {
+    "CyberReadOnly": {
+      "session_duration": "PT5H",
+      "managed_policies": [
+        "arn:aws:iam::aws:policy/SecurityAudit",
+        "arn:aws:iam::aws:policy/AWSSecurityHubReadOnlyAccess",
+        "arn:aws:iam::aws:policy/AdministratorAccess"
+      ],
+      "inline_policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "ReadSecurityServices",
+            "Effect": "Allow",
+            "Action": [
+              "securityhub:Get*",
+              "securityhub:List*",
+              "securityhub:BatchGet*",
+              "securityhub:Describe*",
+              "guardduty:Get*",
+              "guardduty:List*",
+              "guardduty:Describe*",
+              "inspector2:Get*",
+              "inspector2:List*",
+              "inspector2:BatchGet*",
+              "inspector2:Describe*",
+              "config:Get*",
+              "config:List*",
+              "config:Describe*",
+              "config:SelectResourceConfig",
+              "config:SelectAggregateResourceConfig",
+              "cloudtrail:LookupEvents",
+              "cloudtrail:Get*",
+              "cloudtrail:Describe*",
+              "cloudtrail:List*",
+              "access-analyzer:Get*",
+              "access-analyzer:List*"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "DenyDataReads",
+            "Effect": "Deny",
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion",
+              "secretsmanager:GetSecretValue",
+              "kms:Decrypt",
+              "ssm:GetParameter",
+              "ssm:GetParameters",
+              "ssm:GetParametersByPath",
+              "dynamodb:GetItem",
+              "dynamodb:BatchGetItem",
+              "dynamodb:Query",
+              "dynamodb:Scan",
+              "rds-data:*"
+            ],
+            "Resource": "*"
+          }
+        ]
+      },
+      "permissions_boundary": null,
+      "assignments": [
+        {
+          "group": "cyber-readonly",
+          "account": "111111111111",
+          "principal_type": "GROUP"
+        }
+      ]
+    },
+    "GrcAuditor": {
+      "session_duration": "PT4H",
+      "managed_policies": [
+        "arn:aws:iam::aws:policy/AWSSecurityHubReadOnlyAccess"
+      ],
+      "inline_policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "ReadCompliance",
+            "Effect": "Allow",
+            "Action": [
+              "config:Get*",
+              "config:List*",
+              "config:Describe*",
+              "securityhub:Get*",
+              "securityhub:List*",
+              "securityhub:Describe*"
+            ],
+            "Resource": "*"
+          },
+          {
+            "Sid": "DenyDataReads",
+            "Effect": "Deny",
+            "Action": [
+              "s3:GetObject",
+              "secretsmanager:GetSecretValue",
+              "kms:Decrypt"
+            ],
+            "Resource": "*"
+          }
+        ]
+      },
+      "permissions_boundary": null,
+      "assignments": [
+        {
+          "group": "grc-auditors",
+          "account": "111111111111",
+          "principal_type": "GROUP"
+        },
+        {
+          "group": "someone-else",
+          "account": "111111111111",
+          "principal_type": "GROUP"
+        }
+      ]
+    },
+    "CyberIncidentResponder": {
+      "session_duration": "PT2H",
+      "managed_policies": [
+        "arn:aws:iam::aws:policy/SecurityAudit",
+        "arn:aws:iam::aws:policy/AWSSecurityHubReadOnlyAccess"
+      ],
+      "inline_policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "ContainTaggedInstances",
+            "Effect": "Allow",
+            "Action": [
+              "ec2:ModifyInstanceAttribute",
+              "ec2:CreateSnapshot",
+              "ec2:CreateTags"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "aws:ResourceTag/ir-containable": "true"
+              }
+            }
+          }
+        ]
+      },
+      "permissions_boundary": null,
+      "assignments": [
+        {
+          "group": "cyber-ir",
+          "account": "111111111111",
+          "principal_type": "GROUP"
+        }
+      ]
+    },
+    "ManualSet": {
+      "session_duration": "PT1H",
+      "managed_policies": [],
+      "inline_policy": null,
+      "permissions_boundary": null,
+      "assignments": []
+    }
+  },
+  "groups": {
+    "cyber-breakglass": [
+      "breakglass-01",
+      "intruder"
+    ]
+  }
+}

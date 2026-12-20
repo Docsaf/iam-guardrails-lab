@@ -1,0 +1,25 @@
+# Bitbucket Pipelines form. Store IAM_GUARDRAILS_ENV_JSON (content of config/environment.json), DRIFT_READ_ROLE_ARN,
+# AWS_REGION and the Jira values as repository variables; mark JIRA_EMAIL and JIRA_API_TOKEN as secured.
+image: python:3.12
+pipelines:
+  pull-requests:
+    "**":
+      - step:
+          name: Policy check
+          script:
+            - python -m unittest discover -s tests
+            - python tools/policy_check.py config/desired_state.json
+  custom:
+    drift-check:
+      - step:
+          name: Nightly drift check
+          oidc: true          # short-lived credential through federation, no stored key
+          script:
+            - pip install boto3
+            - export AWS_ROLE_ARN=$DRIFT_READ_ROLE_ARN
+            - export AWS_WEB_IDENTITY_TOKEN_FILE=$(pwd)/web-identity-token
+            - echo $BITBUCKET_STEP_OIDC_TOKEN > $(pwd)/web-identity-token
+            - export AWS_DEFAULT_REGION=$AWS_REGION
+            - printf '%s' "$IAM_GUARDRAILS_ENV_JSON" > config/environment.json
+            - python tools/drift_check.py --desired config/desired_state.json --env config/environment.json --aws --jira
+# Schedule the custom pipeline in the repository settings to run nightly.

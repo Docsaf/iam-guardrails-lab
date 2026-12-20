@@ -1,0 +1,12 @@
+{
+  "managed_policy_allowlist": {
+    "read_only": ["arn:aws:iam::aws:policy/SecurityAudit", "arn:aws:iam::aws:policy/AWSSecurityHubReadOnlyAccess", "arn:aws:iam::aws:policy/ViewOnlyAccess"],
+    "responder": ["arn:aws:iam::aws:policy/SecurityAudit", "arn:aws:iam::aws:policy/AWSSecurityHubReadOnlyAccess"],
+    "break_glass": ["arn:aws:iam::aws:policy/AdministratorAccess"]
+  },
+  "max_session": {"read_only": "PT4H", "responder": "PT2H", "break_glass": "PT1H"},
+  "high_risk_services": ["iam", "sts", "organizations", "sso", "sso-directory", "identitystore", "kms", "secretsmanager", "account", "cloudtrail", "config", "guardduty", "securityhub"],
+  "read_prefixes": ["Get", "List", "Describe", "BatchGet", "Lookup", "Select", "Simulate"],
+  "required_denies_for_read_only": ["s3:GetObject", "secretsmanager:GetSecretValue", "kms:Decrypt"],
+  "forbidden_responder_actions": ["iam:*", "cloudtrail:Stop*", "cloudtrail:Delete*", "config:Stop*", "config:Delete*", "guardduty:Delete*", "securityhub:Disable*", "organizations:*", "sso:*"]
+}

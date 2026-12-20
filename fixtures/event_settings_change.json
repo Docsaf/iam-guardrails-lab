@@ -1,0 +1,20 @@
+{
+  "version": "0",
+  "source": "aws.sso",
+  "detail-type": "AWS API Call via CloudTrail",
+  "detail": {
+    "eventSource": "sso.amazonaws.com",
+    "eventName": "UpdateInstanceAccessControlAttributeConfiguration",
+    "eventTime": "2026-03-02T15:04:05Z",
+    "eventID": "33333333-cccc",
+    "sourceIPAddress": "198.51.100.20",
+    "userAgent": "console.amazonaws.com",
+    "userIdentity": {
+      "type": "AssumedRole",
+      "arn": "arn:aws:sts::111111111111:assumed-role/AWSReservedSSO_PlatformAdmin_abc/alice"
+    },
+    "requestParameters": {
+      "instanceArn": "arn:aws:sso:::instance/ssoins-EXAMPLE"
+    }
+  }
+}
