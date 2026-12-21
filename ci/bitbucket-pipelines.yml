@@ -1,5 +1,6 @@
 # Bitbucket Pipelines form. Store IAM_GUARDRAILS_ENV_JSON (content of config/environment.json), DRIFT_READ_ROLE_ARN,
-# AWS_REGION and the Jira values as repository variables; mark JIRA_EMAIL and JIRA_API_TOKEN as secured.
+# AWS_REGION and the Jira values as repository variables. Mark every one except AWS_REGION as secured:
+# unsecured variables print in pipeline logs, and those logs are public on a public repository.
 image: python:3.12
 pipelines:
   pull-requests:
